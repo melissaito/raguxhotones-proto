@@ -1,0 +1,519 @@
+<<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0"
+    />
+    <title>RAGÚ Product Viewer</title>
+
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow-x: hidden;
+        font-family: Arial, Helvetica, sans-serif;
+        background: #000;
+      }
+
+      body {
+        /* creates room for scroll-driven animation */
+        min-height: 400vh;
+      }
+
+      #fire-bg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        object-fit: cover;
+        z-index: 0;
+        pointer-events: none;
+        opacity: 0.85;
+        mix-blend-mode: screen;
+      }
+
+      #renderCanvas {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        display: block;
+        touch-action: none;
+        z-index: 1;
+      }
+
+      .overlay {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 40px 32px;
+        box-sizing: border-box;
+      }
+
+      .top-copy {
+        max-width: 520px;
+      }
+
+      .eyebrow {
+        font-size: 12px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.65);
+        margin-bottom: 12px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(42px, 7vw, 88px);
+        line-height: 0.95;
+        letter-spacing: -0.04em;
+        color: #f6f2ea;
+      }
+
+      .sub {
+        margin-top: 16px;
+        max-width: 420px;
+        font-size: 16px;
+        line-height: 1.5;
+        color: rgba(255, 255, 255, 0.72);
+      }
+
+      .scroll-note {
+        font-size: 12px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: rgba(255, 255, 255, 0.5);
+      }
+
+      .section-markers {
+        position: fixed;
+        right: 24px;
+        top: 50%;
+        transform: translateY(-50%);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.25);
+        transition: transform 0.2s ease, background 0.2s ease;
+      }
+
+      .dot.active {
+        transform: scale(1.6);
+        background: rgba(255, 255, 255, 0.95);
+      }
+
+      @media (max-width: 768px) {
+        .overlay {
+          padding: 24px 20px;
+        }
+
+        .sub {
+          font-size: 14px;
+          max-width: 320px;
+        }
+
+        .section-markers {
+          right: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <video id="fire-bg" autoplay loop muted playsinline>
+      <source src="./assets/original.mp4" type="video/mp4">
+    </video>
+    <canvas id="renderCanvas"></canvas>
+
+    <div class="overlay">
+      <div class="top-copy">
+        <div class="eyebrow">Limited Edition</div>
+      </div>
+
+      <div class="scroll-note">Scroll to rotate</div>
+    </div>
+
+    <div class="section-markers" aria-hidden="true">
+      <div class="dot active" data-step="0"></div>
+      <div class="dot" data-step="1"></div>
+      <div class="dot" data-step="2"></div>
+      <div class="dot" data-step="3"></div>
+    </div>
+
+    <script>
+      const canvas = document.getElementById("renderCanvas");
+      const engine = new BABYLON.Engine(canvas, true, {
+        preserveDrawingBuffer: true,
+        stencil: true,
+        antialias: true,
+        adaptToDeviceRatio: true,
+      });
+
+      let scene;
+      let productRoot = null;
+
+      const scrollState = {
+        current: 0,
+        target: 0,
+      };
+
+      const motionState = {
+        yRotCurrent: 0,
+        yRotTarget: 0,
+        xRotCurrent: 0,
+        xRotTarget: 0,
+        yPosCurrent: 0,
+        yPosTarget: 0,
+        scaleCurrent: 1,
+        scaleTarget: 1,
+      };
+
+      function clamp(value, min, max) {
+        return Math.min(Math.max(value, min), max);
+      }
+
+      function lerp(start, end, t) {
+        return start + (end - start) * t;
+      }
+
+      function easeInOutCubic(t) {
+        return t < 0.5
+          ? 4 * t * t * t
+          : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function updateStepDots(progress) {
+        const dots = document.querySelectorAll(".dot");
+        const step = Math.min(3, Math.floor(progress * 4));
+
+        dots.forEach((dot, index) => {
+          dot.classList.toggle("active", index === step);
+        });
+      }
+
+      async function createScene() {
+        scene = new BABYLON.Scene(engine);
+
+        // Background gradient
+        scene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
+
+        const camera = new BABYLON.ArcRotateCamera(
+          "camera",
+          -Math.PI / 2,
+          Math.PI / 2.2,
+          3,
+          new BABYLON.Vector3(0, 0, 0),
+          scene
+        );
+
+        camera.lowerRadiusLimit = 2.5;
+        camera.upperRadiusLimit = 4;
+        camera.wheelDeltaPercentage = 0.01;
+        camera.panningSensibility = 0;
+        camera.useAutoRotationBehavior = false;
+        camera.attachControl(canvas, true);
+
+        let cameraTargetX = 0;
+
+        const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
+        hemi.diffuse = new BABYLON.Color3(1, 0.4, 0.1);
+        hemi.groundColor = new BABYLON.Color3(0.3, 0.05, 0.0);
+        hemi.intensity = 0.1;
+
+        const keyLight = new BABYLON.DirectionalLight("key", new BABYLON.Vector3(0.8, -1, 0.3), scene);
+        keyLight.position = new BABYLON.Vector3(6, 8, 2);
+        keyLight.intensity = 1.5;
+        keyLight.diffuse = new BABYLON.Color3(1, 0.6, 0.2);
+        keyLight.specular = new BABYLON.Color3(1, 0.5, 0.1);
+
+        const fillLight = new BABYLON.DirectionalLight("fill", new BABYLON.Vector3(0.8, -0.5, 0.3), scene);
+        fillLight.position = new BABYLON.Vector3(6, 4, 2);
+        fillLight.intensity = 0.4;
+        fillLight.diffuse = new BABYLON.Color3(0.9, 0.3, 0.05);
+
+        const rimLight = new BABYLON.DirectionalLight("rim", new BABYLON.Vector3(0.1, -0.2, -1), scene);
+        rimLight.position = new BABYLON.Vector3(0, 1, -8);
+        rimLight.direction = new BABYLON.Vector3(0, 0, 1);
+        rimLight.intensity = 2.0;
+        rimLight.diffuse = new BABYLON.Color3(1, 0.45, 0.05);
+        rimLight.specular = new BABYLON.Color3(1, 0.5, 0.1);
+
+        const rimLight2 = new BABYLON.DirectionalLight("rim2", new BABYLON.Vector3(-0.1, -0.2, -1), scene);
+        rimLight2.position = new BABYLON.Vector3(-2, 2, -6);
+        rimLight2.intensity = 1.2;
+        rimLight2.diffuse = new BABYLON.Color3(1, 0.3, 0.0);
+        rimLight2.specular = new BABYLON.Color3(1, 0.3, 0.0);
+
+        const topLight = new BABYLON.DirectionalLight("top", new BABYLON.Vector3(0, -1, 0.2), scene);
+        topLight.position = new BABYLON.Vector3(0, 10, 1);
+        topLight.intensity = 0.6;
+        topLight.diffuse = new BABYLON.Color3(1, 0.55, 0.1);
+
+        const shadowGenerator = new BABYLON.ShadowGenerator(1024, keyLight);
+        shadowGenerator.useBlurExponentialShadowMap = true;
+        shadowGenerator.blurKernel = 24;
+
+        // Invisible ground for shadows
+        const ground = BABYLON.MeshBuilder.CreateGround(
+          "ground",
+          { width: 20, height: 20 },
+          scene
+        );
+        ground.position.y = -1.15;
+
+        const groundMat = new BABYLON.StandardMaterial("groundMat", scene);
+        groundMat.alpha = 0;
+        ground.receiveShadows = true;
+        ground.material = groundMat;
+
+        // Optional environment texture
+        try {
+          const envTex = BABYLON.CubeTexture.CreateFromPrefilteredData(
+            "https://playground.babylonjs.com/textures/environment.env",
+            scene
+          );
+          scene.environmentTexture = envTex;
+          scene.environmentIntensity = 0.3;
+          scene.imageProcessingConfiguration.contrast = 1.15;
+          scene.imageProcessingConfiguration.exposure = 1.05;
+        } catch (error) {
+          console.warn("Environment texture failed to load.", error);
+        }
+
+        // Load GLB
+        const result = await BABYLON.SceneLoader.ImportMeshAsync(
+          "",
+          "/models/",
+          "ragu-11.glb",
+          scene
+        );
+
+        // Create a clean root transform node
+        productRoot = new BABYLON.TransformNode("productRoot", scene);
+
+        // Parent the GLB root to our transform node
+        const glbRoot = result.meshes.find(m => m.name === "__root__") || result.meshes[0];
+        if (glbRoot) {
+          glbRoot.parent = productRoot;
+        }
+
+        // Compute bounding box in LOCAL space (before any world transform)
+        // by temporarily resetting productRoot to identity
+        productRoot.position = new BABYLON.Vector3(0, 0, 0);
+        productRoot.rotation = new BABYLON.Vector3(0, 0, 0);
+        productRoot.scaling = new BABYLON.Vector3(1, 1, 1);
+        scene.render(); // force matrix update
+
+        let bMin = new BABYLON.Vector3(Infinity, Infinity, Infinity);
+        let bMax = new BABYLON.Vector3(-Infinity, -Infinity, -Infinity);
+        result.meshes.forEach(mesh => {
+          if (
+            mesh.getTotalVertices &&
+            mesh.getTotalVertices() > 0 &&
+            mesh.name !== "__root__"
+          ) {
+            mesh.computeWorldMatrix(true);
+            const bi = mesh.getBoundingInfo();
+            bMin = BABYLON.Vector3.Minimize(bMin, bi.boundingBox.minimumWorld);
+            bMax = BABYLON.Vector3.Maximize(bMax, bi.boundingBox.maximumWorld);
+          }
+        });
+
+        const modelCenter = BABYLON.Vector3.Center(bMin, bMax);
+        console.log("Model center (local):", modelCenter);
+
+        result.meshes.forEach(mesh => {
+          if (mesh.material) {
+            mesh.material.environmentIntensity = 2.0;
+            if (mesh.material.metallicTexture === undefined) {
+              mesh.material.metallic = 0.2;
+              mesh.material.roughness = 0.05;
+            }
+          }
+        });
+
+        const BASE_SCALE = 0.18;
+
+        // First move geometry to origin in local space, THEN scale
+        // Order matters: translate first, scale second
+        glbRoot.position = new BABYLON.Vector3(
+          -modelCenter.x,
+          -modelCenter.y,
+          -modelCenter.z
+        );
+
+        productRoot.position = new BABYLON.Vector3(0, 0, 0);
+        productRoot.scaling.setAll(BASE_SCALE);
+        motionState.scaleCurrent = BASE_SCALE;
+        motionState.scaleTarget = BASE_SCALE;
+
+        // Initial orientation
+        motionState.yRotCurrent = 4.0415926535897935;
+        motionState.yRotTarget = 4.0415926535897935;
+        motionState.xRotCurrent = 0.08;
+        motionState.xRotTarget = 0.08;
+
+        scene.registerBeforeRender(() => {
+          const dt = engine.getDeltaTime() * 0.001;
+
+          scrollState.current = lerp(
+            scrollState.current,
+            scrollState.target,
+            0.08
+          );
+
+          const p = clamp(scrollState.current, 0, 1);
+          const eased = easeInOutCubic(p);
+
+          // Section-based animation targets
+          // You can tune these values for your exact product
+          motionState.yRotTarget = lerp(4.0415926535897935, 4.0415926535897935 + Math.PI * 2, eased);
+          motionState.xRotTarget = lerp(0.08, -0.08, eased);
+          motionState.yPosTarget = lerp(0, 0.18, eased);
+          motionState.scaleTarget = lerp(0.18, 0.18 * 1.12, eased);
+
+          motionState.yRotCurrent = lerp(
+            motionState.yRotCurrent,
+            motionState.yRotTarget,
+            0.08
+          );
+          motionState.xRotCurrent = lerp(
+            motionState.xRotCurrent,
+            motionState.xRotTarget,
+            0.08
+          );
+          motionState.yPosCurrent = lerp(
+            motionState.yPosCurrent,
+            motionState.yPosTarget,
+            0.08
+          );
+          motionState.scaleCurrent = lerp(
+            motionState.scaleCurrent,
+            motionState.scaleTarget,
+            0.08
+          );
+
+          camera.target.x = cameraTargetX;
+          camera.target.z = 0;
+
+          if (productRoot) {
+            const idle = Math.sin(performance.now() * 0.0012) * 0.015;
+            productRoot.rotation.y = motionState.yRotCurrent + idle;
+            productRoot.rotation.x = motionState.xRotCurrent;
+            productRoot.position.y = motionState.yPosCurrent;
+            productRoot.scaling.setAll(motionState.scaleCurrent);
+          }
+
+          // Camera subtle movement
+          camera.radius = lerp(3, 2.8, eased);
+          camera.target.y = lerp(0, 0.1, eased);
+          camera.alpha = lerp(-Math.PI / 2, -Math.PI / 2 + 0.12, eased);
+          camera.beta = lerp(Math.PI / 2.22, Math.PI / 2.3, eased);
+
+          updateStepDots(p);
+        });
+
+        return scene;
+      }
+
+      function updateScrollProgress() {
+        const scrollTop =
+          window.scrollY || document.documentElement.scrollTop || 0;
+        const maxScroll =
+          document.documentElement.scrollHeight - window.innerHeight;
+
+        scrollState.target = maxScroll > 0 ? scrollTop / maxScroll : 0;
+      }
+
+      createScene()
+        .then(() => {
+          engine.runRenderLoop(() => {
+            if (scene) {
+              scene.render();
+            }
+          });
+
+          // Color grading to match fire background
+          const pipeline = new BABYLON.DefaultRenderingPipeline(
+            "pipeline", true, scene, [scene.activeCamera]
+          );
+          pipeline.samples = 4;
+          pipeline.fxaaEnabled = true;
+          pipeline.imageProcessingEnabled = true;
+          pipeline.imageProcessing.colorGradingEnabled = false;
+          pipeline.imageProcessing.colorCurvesEnabled = true;
+
+          const curves = new BABYLON.ColorCurves();
+          curves.globalHue = 15;
+          curves.globalDensity = 20;
+          curves.globalSaturation = 40;
+          curves.highlightsHue = 25;
+          curves.highlightsDensity = 30;
+          curves.shadowsHue = 10;
+          curves.shadowsDensity = 25;
+          pipeline.imageProcessing.colorCurves = curves;
+
+          pipeline.imageProcessing.contrast = 1.4;
+          pipeline.imageProcessing.exposure = 0.85;
+
+          // Vignette to darken edges and focus on jar
+          pipeline.imageProcessing.vignetteEnabled = true;
+          pipeline.imageProcessing.vignetteWeight = 4;
+          pipeline.imageProcessing.vignetteColor = new BABYLON.Color4(0.4, 0.05, 0.0, 0);
+          pipeline.imageProcessing.vignetteBlendMode = BABYLON.ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+
+          // Bloom — makes glass edges and highlights glow like fire
+          pipeline.bloomEnabled = true;
+          pipeline.bloomThreshold = 0.3;
+          pipeline.bloomWeight = 0.6;
+          pipeline.bloomKernel = 64;
+          pipeline.bloomScale = 0.5;
+
+          // Grain — cinematic film grain
+          pipeline.grainEnabled = true;
+          pipeline.grain.intensity = 12;
+          pipeline.grain.animated = true;
+
+          // Sharpen — crisp edges
+          pipeline.sharpenEnabled = true;
+          pipeline.sharpen.edgeAmount = 0.3;
+          pipeline.sharpen.colorAmount = 1;
+
+          // Chromatic aberration — subtle color fringe on glass edges
+          pipeline.chromaticAberrationEnabled = true;
+          pipeline.chromaticAberration.aberrationAmount = 30;
+          pipeline.chromaticAberration.radialIntensity = 1;
+        })
+        .catch((error) => {
+          console.error("Failed to create Babylon scene:", error);
+        });
+
+      window.addEventListener("scroll", updateScrollProgress, {
+        passive: true,
+      });
+
+      window.addEventListener("resize", () => {
+        engine.resize();
+      });
+
+      updateScrollProgress();
+
+      // Gradient background behind transparent Babylon canvas
+    </script>
+  </body>
+</html>
